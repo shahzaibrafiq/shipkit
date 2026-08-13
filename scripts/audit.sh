@@ -208,17 +208,41 @@ detect railway.json "railway"
 # reports NONE and reads like six urgent problems, when the honest finding is
 # "there is nothing deployed yet". Getting this wrong makes the tool feel like
 # it is scolding someone who has done nothing wrong.
-SRCCOUNT=$(find . \( "${PRUNE[@]}" \) -prune -o -type f \
+# Documentation and design directories are excluded: HTML mockups in docs/ are
+# how a design-phase repo looks, and counting them as application code
+# misreports "not built yet" as "built". A real app has source outside docs/.
+SRCCOUNT=$(find . \( "${PRUNE[@]}" -o -path ./docs -o -path ./doc -o -path ./design \
+                     -o -path ./mockups -o -path ./examples -o -path ./reference \) -prune -o -type f \
   \( -name '*.ts' -o -name '*.tsx' -o -name '*.js' -o -name '*.jsx' -o -name '*.py' \
-     -o -name '*.rb' -o -name '*.go' -o -name '*.rs' -o -name '*.php' -o -name '*.java' \) \
+     -o -name '*.rb' -o -name '*.go' -o -name '*.rs' -o -name '*.php' -o -name '*.java' \
+     -o -name '*.html' -o -name '*.css' -o -name '*.scss' -o -name '*.svelte' -o -name '*.vue' \) \
   -print 2>/dev/null | wc -l | tr -d ' ')
-if [ -z "$STACKFOUND" ] && [ "$SRCCOUNT" -lt 3 ] 2>/dev/null; then
+
+# A static site is BUILT AND DEPLOYED, just backend-free. Counting only
+# programming languages misread a live 10-page site as an empty planning repo
+# and told its owner to come back once it was deployed. Static sites (Pages,
+# Netlify, Cloudflare, Hugo, Jekyll, plain HTML) are a large category and need
+# their own answer: CI and monitoring apply, migrations and DB isolation do not.
+STATIC=""
+if [ -z "$STACKFOUND" ]; then
+  if [ -f index.html ] || [ -f CNAME ] || [ -f _config.yml ] || [ -f mkdocs.yml ] \
+     || [ -f hugo.toml ] || [ -f config.toml ] || [ -f _headers ]; then
+    STATIC=1
+  fi
+fi
+
+if [ -n "$STATIC" ]; then
+  PRELAUNCH=""
+  kv "detected" "STATIC SITE ($SRCCOUNT html/css/asset files, no app manifest)"
+  [ -f CNAME ] && kv "custom domain" "CNAME present"
+  kv "reading" "deployed static site - no backend, so no DB/migrations to isolate"
+elif [ "$SRCCOUNT" -lt 3 ] 2>/dev/null; then
   PRELAUNCH=1
   kv "detected" "NO APPLICATION CODE ($SRCCOUNT source files, no manifest)"
   kv "reading" "planning/design repo, not a deployed app"
 else
   PRELAUNCH=""
-  [ -z "$STACKFOUND" ] && kv "manifest" "none recognized ($SRCCOUNT source files present)"
+  kv "manifest" "none recognized ($SRCCOUNT source files present)"
 fi
 
 # Python dependency groups, same idea as the Node block below. Without this a
@@ -316,7 +340,17 @@ done
 [ -z "$DOCFOUND" ] && kv "docs" "NONE - no README, no agent instructions"
 
 h "SUMMARY"
-if [ -n "$PRELAUNCH" ]; then
+if [ -n "${STATIC:-}" ]; then
+  echo "  Deployed static site. Several sections above do not apply and are not"
+  echo "  problems: no database means no migrations and no environment-isolation"
+  echo "  risk, and unit tests on static HTML are rarely worth it."
+  echo ""
+  echo "  What DOES still apply:"
+  echo "    - CI: catch a broken build or dead internal link before it is live"
+  echo "    - uptime monitoring: a static site can still 404 or lose its DNS"
+  echo "    - branch protection, so a bad push cannot go straight to the domain"
+  echo "    - dependency scanning, if there is any build tooling at all"
+elif [ -n "$PRELAUNCH" ]; then
   echo "  This looks like a planning or design repo, not a deployed application."
   echo "  The NONE results above for CI, tests, migrations, and monitoring are"
   echo "  EXPECTED at this stage and are not problems to fix. There is nothing"
