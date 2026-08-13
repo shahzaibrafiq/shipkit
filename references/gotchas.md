@@ -89,6 +89,68 @@ exclude them from routing. A test route in a folder starting with an underscore
 returned 404 with no explanation. Not a bug, a convention, and easy to lose
 twenty minutes to.
 
+## Continuous integration
+
+These two came from auditing a repo that had done the sophisticated things
+correctly (every action SHA-pinned, minimal token permissions, three separate
+security scanners) and still had a check that could not fail. Maturity elsewhere
+is not evidence that a specific gate works.
+
+### `continue-on-error` silently neuters an aggregate gate job
+
+The good pattern, increasingly common: split CI into conditional jobs
+(`if: needs.changes.outputs.x == 'true'`) and add a final gate job with
+`if: always()` that inspects `needs.<job>.result` and fails the build itself.
+That correctly closes the well-known hole where a *skipped* job counts as a
+passing required status check.
+
+The hole it does not close: if every fallible step inside a job carries
+`continue-on-error: true`, that job's `result` is `success` no matter what the
+steps actually found. The gate reads `success`, the branch meant to catch
+regressions can never execute, and the check is green forever.
+
+Seen on a real project where both typecheck steps carried
+`continue-on-error: true`. The gate job dutifully tested
+`needs.typing.result != 'success'` and was unreachable. That project also
+maintained a several-thousand-line type-error baseline intended as a ratchet,
+so new errors could pile up indefinitely with nothing objecting.
+
+`continue-on-error` at step level is usually added to land a new tool without
+blocking contributors, then never removed. Grep before trusting any gate, and
+check whether the job it sits in is one the gate claims to enforce:
+
+```bash
+grep -rn "continue-on-error" .github/workflows/
+```
+
+A quieter variant of the same masking: a checker piped into a filter
+(`typechecker src/ | baseline-filter`) reports the *filter's* exit code, not the
+checker's. Deliberate with a ratchet tool, accidental with `| tee` or `| grep`.
+
+### A release that waits on another job by name breaks silently when renamed
+
+A release workflow that blocks on another workflow's job via a literal string
+(`check-name: 'Build And Publish Image'`, using a wait-for-check action) has an
+invisible dependency on that job's `name:` field in a different file.
+
+Rename the job and the release does not fail fast. It polls until the discovery
+timeout expires, often 20 to 30 minutes, then errors with "check not found",
+which reads like flaky CI rather than a one-word rename three files away.
+Releases are also the least-exercised workflow in most repos, so this surfaces
+at the worst possible moment.
+
+Nothing links the two strings, and workflow linters do not catch it. Put a
+comment on both sides naming the other file, or convert the upstream workflow
+into a reusable one invoked with `uses:` so the coupling becomes a real
+reference instead of a string.
+
+### A green check on a bot PR may mean nothing ran
+
+Workflows gated on `pull_request` from forks, or awaiting maintainer approval,
+sit at `action_required` rather than failing. The absence of a red X is not a
+pass. Same for a `branches-ignore` filter that no longer matches anything after
+a branch-naming change: it looks like an active exclusion and excludes nothing.
+
 ## Testing
 
 ### A hanging test suite looks like a slow one
