@@ -1,0 +1,47 @@
+# Changelog
+
+Notable changes per release. Newest first.
+
+Versioning is loose semver:
+- **patch** (1.0.x) - fixes, clarifications, small additions
+- **minor** (1.x.0) - new phase content, new stack file, new script
+- **major** (x.0.0) - the workflow itself changes shape
+
+## 1.1.0
+
+Added self-updating.
+
+- `scripts/update-check.sh` notifies when a newer version exists. Silent when
+  up to date, cached to once per day, hard 3-second network timeout, and it
+  cannot fail the session. Opt out with `touch ~/.shipkit/no-update-check`.
+- `scripts/update.sh` performs the update. Refuses rather than guesses: it will
+  not overwrite uncommitted local changes (someone's customized stack file is
+  exactly the thing you must not silently discard) and it will not update from
+  a non-`main` branch.
+- `VERSION` file and this changelog.
+- SKILL.md runs the check as step 0 and mentions an available update in one
+  line without interrupting the task. Someone mid-incident does not want a
+  version bump.
+
+## 1.0.1
+
+- Pre-launch repos no longer get scolded. Running the audit against a real
+  design-phase repo reported six "missing" items (CI, tests, migrations,
+  monitoring) as if they were problems, when the honest finding is that nothing
+  is deployed yet. It now detects the case and offers only the two things worth
+  doing early: a `.gitignore` before there are secrets to catch, and a remote so
+  the work is backed up.
+- Fixed the `STACK` section printing nothing when no manifest was recognized.
+
+## 1.0.0
+
+Initial release.
+
+- Seven phases: audit, git safety, CI, environment isolation, migrations,
+  testing, monitoring. Phase 0 is read-only and always runs first.
+- `scripts/audit.sh`, a deterministic read-only audit. Never prints a secret's
+  value, degrades gracefully when `gh` or a provider CLI is missing.
+- `references/gotchas.md`, failures that produce no error at all and so cannot
+  be reasoned out from the outside.
+- Stack files: Next.js + Vercel + Postgres (verified end to end), a generic
+  fallback, and a contribution template.
