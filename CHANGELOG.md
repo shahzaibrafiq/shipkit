@@ -7,6 +7,17 @@ Versioning is loose semver:
 - **minor** (1.x.0) - new phase content, new stack file, new script
 - **major** (x.0.0) - the workflow itself changes shape
 
+## 1.3.2
+
+- New gotcha: **an embedded database must be marked external or the bundler
+  breaks it.** Hit while building a throwaway app to test the environment
+  isolation guidance. PGlite bundled by Next fails every query with
+  `TypeError: The "path" argument must be of type string... Received an
+  instance of URL`, which names neither PGlite nor its wasm binary and reads
+  like a query bug. `serverExternalPackages` is the fix. Directly relevant to
+  phase 3: falling back to an embedded DB is the cleanest isolation fix, but
+  only if the fallback actually runs.
+
 ## 1.3.1
 
 Static sites were misread as empty planning repos. Found by running the audit
