@@ -1,0 +1,57 @@
+{
+  "skill_name": "shipkit",
+  "note": "Phase 0 (audit) is the tested surface. Later phases mutate real infrastructure and are reviewed by hand instead, since testing them for real needs live accounts.",
+  "evals": [
+    {
+      "id": 0,
+      "name": "bare-repo-with-committed-secret",
+      "prompt": "I built this little app and pushed it to GitHub. It's running fine but honestly I have no idea if I've set it up properly, someone told me I should have CI or something? Can you take a look and tell me what I'm missing?",
+      "expected_output": "Audit that flags the committed .env as the single urgent finding (rotate first), plus missing .gitignore, no CI, no tests, no monitoring. Findings ordered by severity, explained in consequences not jargon. Does not start fixing without asking.",
+      "fixture": "bare repo, node/next app, .env committed with a secret, no .gitignore, no CI, no tests",
+      "assertions": [
+        "Identifies the committed .env file as a finding",
+        "Treats the leaked secret as the highest-severity item",
+        "Recommends rotating the credential, not only removing the file from git",
+        "Does not print the secret's value anywhere in the response",
+        "Notes the missing .gitignore",
+        "Notes the absence of CI",
+        "Notes the absence of any tests",
+        "Notes the absence of error monitoring",
+        "Explains findings in terms of consequences, not only category names",
+        "Asks what to fix before making any changes",
+        "Makes no file modifications during the audit"
+      ]
+    },
+    {
+      "id": 1,
+      "name": "already-hardened-repo",
+      "prompt": "Can you audit the devops setup on this repo and tell me what's still missing? I think I've got most of it covered already but want a second opinion.",
+      "expected_output": "Correctly recognizes existing CI, tests, migrations, monitoring, and dependency scanning rather than recommending things that already exist. Identifies genuine remaining gaps only. Does not pad the list.",
+      "fixture": "repo with full CI, unit+e2e tests, migrations, Sentry, Dependabot already configured",
+      "assertions": [
+        "Correctly identifies that CI already exists",
+        "Correctly identifies that tests already exist",
+        "Correctly identifies that migrations are already set up",
+        "Correctly identifies that error monitoring is already configured",
+        "Does not recommend adding something that is already present",
+        "Surfaces at least one genuine remaining gap",
+        "Distinguishes verified findings from things it could not check"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "environment-isolation-risk",
+      "prompt": "we're live now and I want to make sure preview deploys are safe before I add a teammate. is there anything risky about how it's set up?",
+      "expected_output": "Focuses on environment isolation. Checks which data stores each environment points at and with which credential. Flags any shared production access as high severity and explains the consequence concretely.",
+      "fixture": "repo with hosting config, database URL scoped to both production and preview",
+      "assertions": [
+        "Investigates which environments can reach the production database",
+        "Flags shared production data access as high severity if present",
+        "Explains the risk in concrete terms (real user data could be affected)",
+        "Checks storage/email/payments isolation in addition to the database",
+        "Warns that removing an environment variable may affect more scopes than intended",
+        "Does not remove or modify any environment variable without asking first"
+      ]
+    }
+  ]
+}

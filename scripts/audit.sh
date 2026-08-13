@@ -1,0 +1,220 @@
+#!/usr/bin/env bash
+# shipkit Phase 0 audit - gather mechanical facts about a repo's DevOps setup.
+#
+# Read-only by design. Never prints a secret VALUE (only names and locations).
+# Never writes, never calls a network API that mutates anything.
+#
+# Usage:  bash audit.sh [path-to-repo]     (defaults to current directory)
+
+set -uo pipefail   # deliberately no -e: a missing tool must not abort the audit
+
+REPO="${1:-.}"
+cd "$REPO" 2>/dev/null || { echo "Cannot cd to $REPO"; exit 1; }
+
+h()  { printf '\n=== %s ===\n' "$1"; }
+kv() { printf '  %-28s %s\n' "$1" "$2"; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# Build output and vendored deps. Searching these produces confident-looking
+# nonsense (a compiled copy of a route reported as if it were source), so every
+# find/grep below prunes them.
+PRUNE=( -path ./node_modules -o -path ./.git -o -path ./vendor
+        -o -path ./.next -o -path ./dist -o -path ./build -o -path ./out
+        -o -path ./.output -o -path ./target -o -path ./coverage
+        -o -path ./.venv -o -path ./venv -o -path ./__pycache__ )
+
+echo "shipkit audit"
+echo "repo: $(pwd)"
+echo "date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+# ---------------------------------------------------------------- git ----
+h "GIT"
+if git rev-parse --git-dir >/dev/null 2>&1; then
+  kv "is git repo" "yes"
+  kv "current branch" "$(git branch --show-current 2>/dev/null || echo DETACHED)"
+  kv "default branch" "$(git symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null | sed 's|.*/||' || echo UNKNOWN)"
+  kv "remote" "$(git remote get-url origin 2>/dev/null || echo NONE)"
+  kv "uncommitted files" "$(git status --porcelain 2>/dev/null | wc -l | tr -d ' ')"
+  kv "local branches" "$(git branch 2>/dev/null | wc -l | tr -d ' ')"
+  kv "last commit" "$(git log -1 --format='%h %ci' 2>/dev/null || echo NONE)"
+
+  # Ahead/behind: unpushed local work is itself a finding.
+  if git rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1; then
+    kv "vs upstream" "$(git rev-list --left-right --count '@{u}...HEAD' 2>/dev/null | awk '{print $2" ahead, "$1" behind"}')"
+  else
+    kv "vs upstream" "no tracking branch (plain 'git pull'/'git push' will fail here)"
+  fi
+else
+  kv "is git repo" "NO - not version controlled"
+fi
+
+# ------------------------------------------------------------ secrets ----
+h "SECRETS (names/paths only, never values)"
+ENVFILES=$(find . \( "${PRUNE[@]}" \) -prune -o -maxdepth 2 -name '.env*' -print 2>/dev/null)
+if [ -n "$ENVFILES" ]; then
+  echo "$ENVFILES" | while read -r f; do kv "env file present" "$f"; done
+else
+  kv "env files" "none found at depth<=2"
+fi
+
+if [ -f .gitignore ]; then
+  if grep -qE '^\s*\.env' .gitignore 2>/dev/null; then
+    kv ".env in .gitignore" "yes"
+  else
+    kv ".env in .gitignore" "NO - CHECK THIS"
+  fi
+else
+  kv ".gitignore" "MISSING"
+fi
+
+if git rev-parse --git-dir >/dev/null 2>&1; then
+  TRACKED=$(git ls-files 2>/dev/null | grep -iE '(^|/)\.env($|\.)|\.pem$|\.p12$|id_rsa' | grep -v '\.example$' | grep -v '\.sample$')
+  if [ -n "$TRACKED" ]; then
+    echo "$TRACKED" | while read -r f; do kv "!! TRACKED SECRET FILE" "$f"; done
+  else
+    kv "tracked secret files" "none"
+  fi
+
+  HIST=$(git log --all --pretty=format: --name-only --diff-filter=A 2>/dev/null \
+         | sort -u | grep -iE '(^|/)\.env($|\.)|\.pem$|id_rsa' | grep -vE '\.(example|sample)$')
+  if [ -n "$HIST" ]; then
+    echo "$HIST" | while read -r f; do kv "!! IN GIT HISTORY" "$f"; done
+  else
+    kv "secrets in history" "none detected"
+  fi
+fi
+
+# ------------------------------------------------------------ ci/cd ------
+h "CI / CD"
+for d in .github/workflows .gitlab-ci.yml .circleci Jenkinsfile .travis.yml azure-pipelines.yml; do
+  [ -e "$d" ] && kv "config found" "$d"
+done
+if [ -d .github/workflows ]; then
+  COUNT=$(find .github/workflows -name '*.yml' -o -name '*.yaml' 2>/dev/null | wc -l | tr -d ' ')
+  kv "workflow files" "$COUNT"
+  find .github/workflows \( -name '*.yml' -o -name '*.yaml' \) 2>/dev/null | while read -r w; do
+    kv "  workflow" "$(basename "$w")"
+    grep -hoE '^\s+- ?run: .*' "$w" 2>/dev/null | sed 's/^\s*- \?run: /      runs: /' | head -12
+  done
+else
+  kv "github actions" "NONE"
+fi
+[ -f .github/dependabot.yml ] && kv "dependabot config" "yes" || kv "dependabot config" "NONE"
+
+# --------------------------------------------------------- gh / remote ---
+h "GITHUB (requires gh CLI + auth)"
+if have gh && gh auth status >/dev/null 2>&1; then
+  SLUG=$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null)
+  if [ -z "$SLUG" ]; then
+    kv "github repo" "NONE - no remote, or not a GitHub repo"
+  fi
+  if [ -n "$SLUG" ]; then
+    kv "repo" "$SLUG"
+    kv "visibility" "$(gh repo view --json visibility -q .visibility 2>/dev/null)"
+    kv "default branch" "$(gh repo view --json defaultBranchRef -q .defaultBranchRef.name 2>/dev/null)"
+    if gh api "repos/$SLUG/branches/$(gh repo view --json defaultBranchRef -q .defaultBranchRef.name 2>/dev/null)/protection" >/dev/null 2>&1; then
+      kv "branch protection" "ENABLED"
+    else
+      kv "branch protection" "NONE or NOT AVAILABLE (private repos need a paid plan)"
+    fi
+    gh api "repos/$SLUG/vulnerability-alerts" >/dev/null 2>&1 \
+      && kv "dependabot alerts" "enabled" || kv "dependabot alerts" "DISABLED"
+    kv "recent CI runs" "$(gh run list --limit 5 --json conclusion -q '[.[].conclusion]|join(", ")' 2>/dev/null || echo none)"
+  fi
+else
+  kv "gh cli" "not installed or not authenticated - check GitHub settings manually"
+fi
+
+# ----------------------------------------------------------- stack -------
+h "STACK"
+detect() { [ -e "$1" ] && kv "$2" "$1"; }
+detect package.json "node"
+detect requirements.txt "python"
+detect pyproject.toml "python"
+detect Gemfile "ruby"
+detect go.mod "go"
+detect Cargo.toml "rust"
+detect composer.json "php"
+detect pom.xml "java"
+detect Dockerfile "docker"
+detect docker-compose.yml "docker-compose"
+detect vercel.json "vercel"
+detect netlify.toml "netlify"
+detect fly.toml "fly.io"
+detect render.yaml "render"
+detect railway.json "railway"
+[ -d .vercel ] && kv "vercel" ".vercel/ (linked project)"
+[ -d supabase ] && kv "supabase" "supabase/"
+
+if [ -f package.json ] && have python3; then
+  kv "declared scripts" "$(python3 -c 'import json;print(", ".join(json.load(open("package.json")).get("scripts",{}).keys()) or "none")' 2>/dev/null)"
+  python3 - <<'PY' 2>/dev/null
+import json
+try: d = json.load(open("package.json"))
+except Exception: raise SystemExit
+deps = {**d.get("dependencies", {}), **d.get("devDependencies", {})}
+groups = {
+  "test": ["jest","vitest","mocha","@playwright/test","playwright","cypress","@cucumber/cucumber","ava"],
+  "lint/format": ["eslint","prettier","biome","standard","oxlint"],
+  "migrations": ["prisma","drizzle-kit","knex","typeorm","sequelize","node-pg-migrate","atlas"],
+  "monitoring": ["@sentry/node","@sentry/nextjs","@sentry/react","rollbar","bugsnag","datadog"],
+}
+for label, names in groups.items():
+    hits = [n for n in names if n in deps]
+    print(f"  {label+':':<28} {', '.join(hits) if hits else 'NONE FOUND'}")
+PY
+fi
+
+# ------------------------------------------------------- migrations ------
+h "MIGRATIONS"
+FOUND=""
+for d in migrations db/migrate prisma/migrations drizzle supabase/migrations alembic; do
+  if [ -d "$d" ]; then
+    kv "directory" "$d ($(find "$d" -type f 2>/dev/null | wc -l | tr -d ' ') files)"
+    FOUND=1
+  fi
+done
+[ -z "$FOUND" ] && kv "migration dir" "NONE FOUND - schema may be applied by hand"
+
+# ----------------------------------------------------------- tests -------
+h "TESTS"
+TESTFILES=$(find . \( "${PRUNE[@]}" \) -prune -o \
+  -type f \( -name '*.test.*' -o -name '*.spec.*' -o -name '*_test.go' -o -name 'test_*.py' -o -name '*.feature' \) \
+  -print 2>/dev/null | wc -l | tr -d ' ')
+kv "test-ish files" "$TESTFILES"
+for d in test tests spec __tests__ features e2e; do
+  [ -d "$d" ] && kv "test dir" "$d"
+done
+[ "$TESTFILES" = "0" ] && kv "note" "no test files found"
+
+# ------------------------------------------------------- monitoring ------
+h "MONITORING"
+if grep -rqE 'sentry|rollbar|bugsnag|datadog|new relic|honeybadger' \
+   --include='*.ts' --include='*.tsx' --include='*.js' --include='*.jsx' \
+   --include='*.py' --include='*.rb' --include='*.go' \
+   --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=.next \
+   --exclude-dir=dist --exclude-dir=build --exclude-dir=vendor \
+   . 2>/dev/null; then
+  kv "error tracker" "referenced in source"
+else
+  kv "error tracker" "NONE FOUND"
+fi
+HEALTH=$(find . \( "${PRUNE[@]}" \) -prune -o \
+  -type f \( -path '*health*' -o -path '*healthz*' -o -path '*/status/*' \) \
+  \( -name 'route.*' -o -name '*.py' -o -name '*.rb' -o -name '*.js' -o -name '*.ts' -o -name '*.go' \) \
+  -print 2>/dev/null | head -3)
+[ -n "$HEALTH" ] && echo "$HEALTH" | while read -r f; do kv "possible health route" "$f"; done \
+                 || kv "health endpoint" "NONE FOUND"
+
+# ------------------------------------------------------------ docs -------
+h "DOCS"
+DOCFOUND=""
+for f in README.md CONTRIBUTING.md CLAUDE.md AGENTS.md docs; do
+  [ -e "$f" ] && { kv "present" "$f"; DOCFOUND=1; }
+done
+[ -z "$DOCFOUND" ] && kv "docs" "NONE - no README, no agent instructions"
+
+h "END"
+echo "Read-only audit complete. Nothing was modified."
+echo "Next: investigate anything marked NONE / MISSING / UNKNOWN / !!,"
+echo "and verify hosting-provider settings by hand (this script cannot see them)."
