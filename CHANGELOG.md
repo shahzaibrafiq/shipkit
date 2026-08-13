@@ -7,6 +7,26 @@ Versioning is loose semver:
 - **minor** (1.x.0) - new phase content, new stack file, new script
 - **major** (x.0.0) - the workflow itself changes shape
 
+## 1.2.0
+
+Closed the improvement loop. shipkit still does not learn by itself, and never
+will, but the agent that just did the work can now draft the next version.
+
+- At the end of a run, if the agent worked on an uncovered stack or hit a
+  landmine not already documented, it drafts the addition and offers to open a
+  pull request. Opt-in, shown before asking, never automatic. It stays quiet
+  when there is nothing genuinely new, because a nagging final paragraph is what
+  stops people reading the findings above it.
+- `references/contributing-back.md`: when to offer, how to scrub, how to open
+  the PR, and the bar for what is worth contributing.
+- `scripts/scrub-check.sh`: scans a draft for Sentry DSNs, connection strings,
+  Stripe/GitHub/AWS/Google keys, JWTs, private keys, absolute home paths, real
+  deployment hostnames, and emails. Biased toward false positives on purpose.
+  A run happens inside private infrastructure and a pull request is public and
+  permanent, so this is the part that had to be right first.
+- Issue templates for landmine reports, stack requests, and corrections.
+- README is explicit that there is no telemetry and no automatic learning.
+
 ## 1.1.0
 
 Added self-updating.

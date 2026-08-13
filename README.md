@@ -165,10 +165,40 @@ time on that project, not a hypothetical.
 
 All identifying details have been removed. The scars are generic on purpose.
 
+## How it improves (it does not learn by itself)
+
+Worth being blunt, because the opposite is a reasonable assumption: **shipkit
+does not get smarter on its own.** It is static markdown in a git repo. It
+collects nothing, phones nothing home, and has no shared memory between users.
+The update check is a one-way download of a version number.
+
+It improves in exactly one way: someone hits a problem, that gets written down,
+and a maintainer merges it.
+
+What makes that realistic is that the agent doing the work is the best-placed
+thing to write it up. It just hit the landmines firsthand. So at the end of a
+run, if it worked on an uncovered stack or hit something not in the gotchas
+file, it drafts the addition, scrubs anything identifying, and offers to open a
+pull request. You approve or you do not. Nothing is ever submitted
+automatically, and nothing leaves your machine unless you say so.
+
+The scrubbing is taken seriously, since a run happens inside private
+infrastructure and a PR is public and permanent. There is a checker
+(`scripts/scrub-check.sh`) for secrets, tokens, connection strings, real
+hostnames and home paths, plus explicit instructions to strip company and
+project names that no regex can catch.
+
+If you would rather just report something, the issue templates take about a
+minute: https://github.com/shahzaibrafiq/shipkit/issues/new/choose
+
 ## Contributing
 
 New stack files are the most valuable contribution. See CONTRIBUTING.md and
 `references/stacks/_template.md`.
+
+Especially wanted: landmines that produced **no error** and quietly did the
+wrong thing. Those cannot be worked out from the outside, so they only ever get
+documented because someone hit them and said so.
 
 ## License
 
