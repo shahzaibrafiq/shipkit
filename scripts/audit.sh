@@ -70,7 +70,34 @@ fi
 if git rev-parse --git-dir >/dev/null 2>&1; then
   TRACKED=$(git ls-files 2>/dev/null | grep -iE '(^|/)\.env($|\.)|\.pem$|\.p12$|id_rsa' | grep -v '\.example$' | grep -v '\.sample$')
   if [ -n "$TRACKED" ]; then
-    echo "$TRACKED" | while read -r f; do kv "!! TRACKED SECRET FILE" "$f"; done
+    # Do not scream on filename alone. Plenty of well-run projects commit a
+    # .env holding nothing but something like COMPOSE_PROJECT_NAME. Flagging
+    # that as an urgent leak is how a tool teaches people to ignore its
+    # warnings, and the real leak then goes unread.
+    #
+    # Classify by CONTENT, never printing a value. Fails safe: anything not
+    # provably boring is treated as a real secret.
+    echo "$TRACKED" | while read -r f; do
+      case "$f" in
+        *.pem|*.p12|*id_rsa*)
+          kv "!! TRACKED SECRET FILE" "$f (key material)"; continue ;;
+      esac
+      if [ ! -r "$f" ]; then
+        kv "!! TRACKED SECRET FILE" "$f (unreadable, assume sensitive)"; continue
+      fi
+      # A "risky" line names a credential AND assigns something substantial.
+      # grep -c prints 0 AND exits non-zero on no-match, so "|| echo 0" would
+      # append a second 0 and break the numeric test. "|| true" is correct.
+      RISKY=$(grep -icE '^[^#]*(SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE|CREDENTIAL|DSN|_KEY)[A-Z0-9_]*=.{8,}' "$f" 2>/dev/null || true)
+      # Or any assignment with a long, random-looking value.
+      LONGVAL=$(grep -cE '^[^#]*=[A-Za-z0-9+/_-]{24,}' "$f" 2>/dev/null || true)
+      RISKY=${RISKY:-0}; LONGVAL=${LONGVAL:-0}
+      if [ "${RISKY:-0}" -gt 0 ] || [ "${LONGVAL:-0}" -gt 0 ] 2>/dev/null; then
+        kv "!! TRACKED SECRET FILE" "$f (contains credential-shaped values)"
+      else
+        kv "tracked env file" "$f (no credential-shaped values found - verify)"
+      fi
+    done
   else
     kv "tracked secret files" "none"
   fi
@@ -78,7 +105,17 @@ if git rev-parse --git-dir >/dev/null 2>&1; then
   HIST=$(git log --all --pretty=format: --name-only --diff-filter=A 2>/dev/null \
          | sort -u | grep -iE '(^|/)\.env($|\.)|\.pem$|id_rsa' | grep -vE '\.(example|sample)$')
   if [ -n "$HIST" ]; then
-    echo "$HIST" | while read -r f; do kv "!! IN GIT HISTORY" "$f"; done
+    # A file that is boring TODAY may still have held a secret in an earlier
+    # commit, so this stays a finding either way. But it is only urgent when
+    # the current content actually looks sensitive, otherwise it reads as
+    # another false alarm on a well-run repo.
+    echo "$HIST" | while read -r f; do
+      if [ -r "$f" ] && ! grep -qiE '^[^#]*(SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE|CREDENTIAL|DSN|_KEY)[A-Z0-9_]*=.{8,}' "$f" 2>/dev/null; then
+        kv "in git history" "$f (current version looks clean; check older commits)"
+      else
+        kv "!! IN GIT HISTORY" "$f"
+      fi
+    done
   else
     kv "secrets in history" "none detected"
   fi
@@ -110,15 +147,34 @@ if have gh && gh auth status >/dev/null 2>&1; then
   fi
   if [ -n "$SLUG" ]; then
     kv "repo" "$SLUG"
-    kv "visibility" "$(gh repo view --json visibility -q .visibility 2>/dev/null)"
-    kv "default branch" "$(gh repo view --json defaultBranchRef -q .defaultBranchRef.name 2>/dev/null)"
-    if gh api "repos/$SLUG/branches/$(gh repo view --json defaultBranchRef -q .defaultBranchRef.name 2>/dev/null)/protection" >/dev/null 2>&1; then
+    VIS=$(gh repo view --json visibility -q .visibility 2>/dev/null)
+    DEFBR=$(gh repo view --json defaultBranchRef -q .defaultBranchRef.name 2>/dev/null)
+    kv "visibility" "$VIS"
+    kv "default branch" "$DEFBR"
+
+    # Admin-only endpoints return the same failure whether the feature is off
+    # or you simply lack permission. Reporting "DISABLED" for someone else's
+    # repo is a confident wrong answer, so check admin first and say
+    # "cannot determine" when that is the truth.
+    ADMIN=$(gh api "repos/$SLUG" --jq '.permissions.admin' 2>/dev/null)
+
+    if gh api "repos/$SLUG/branches/$DEFBR/protection" >/dev/null 2>&1; then
       kv "branch protection" "ENABLED"
+    elif [ "$ADMIN" != "true" ]; then
+      kv "branch protection" "cannot determine (needs admin on this repo)"
+    elif [ "$VIS" = "PRIVATE" ]; then
+      kv "branch protection" "NONE (private repos need a paid GitHub plan for this)"
     else
-      kv "branch protection" "NONE or NOT AVAILABLE (private repos need a paid plan)"
+      kv "branch protection" "NONE (free to enable on a public repo)"
     fi
-    gh api "repos/$SLUG/vulnerability-alerts" >/dev/null 2>&1 \
-      && kv "dependabot alerts" "enabled" || kv "dependabot alerts" "DISABLED"
+
+    if [ "$ADMIN" != "true" ]; then
+      kv "dependabot alerts" "cannot determine (needs admin on this repo)"
+    elif gh api "repos/$SLUG/vulnerability-alerts" >/dev/null 2>&1; then
+      kv "dependabot alerts" "enabled"
+    else
+      kv "dependabot alerts" "DISABLED"
+    fi
     kv "recent CI runs" "$(gh run list --limit 5 --json conclusion -q '[.[].conclusion]|join(", ")' 2>/dev/null || echo none)"
   fi
 else

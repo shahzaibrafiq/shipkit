@@ -7,6 +7,34 @@ Versioning is loose semver:
 - **minor** (1.x.0) - new phase content, new stack file, new script
 - **major** (x.0.0) - the workflow itself changes shape
 
+## 1.3.0
+
+First contribution produced by the contribute-back flow itself, plus three
+false positives it exposed. Found by auditing a real, well-maintained
+open-source Django app rather than a fixture.
+
+New gotchas, both verified in the audited repo's actual workflow files:
+- **`continue-on-error` silently neuters an aggregate gate job.** A repo can
+  correctly close the skipped-job-passes-as-required-check hole with an
+  `if: always()` gate, and still have that gate be unreachable because every
+  step in the watched job carries `continue-on-error: true`. Green forever.
+- **A release that waits on another job by literal name** breaks silently when
+  that job is renamed: it polls until a 30-minute timeout, then reports
+  "check not found", which reads like flaky CI.
+- Plus: a green check on a bot PR may mean nothing ran.
+
+Audit fixes, all false positives that would have cost the tool credibility:
+- **Committed `.env` files are no longer flagged as urgent on filename alone.**
+  Plenty of well-run projects commit a `.env` holding nothing but something
+  like `COMPOSE_PROJECT_NAME`. Now classified by content, never printing a
+  value, and failing safe: anything not provably boring stays urgent.
+- **Admin-only GitHub endpoints no longer report "DISABLED" when the real
+  answer is "you lack permission".** Branch protection and Dependabot alerts
+  now say "cannot determine" on a repo you do not own, and the branch-protection
+  message distinguishes public (free) from private (paid).
+- Fixed `grep -c` returning "0" and exiting non-zero, which produced a
+  malformed integer test.
+
 ## 1.2.1
 
 Two false negatives found by running the audit against a Django + Fly.io
