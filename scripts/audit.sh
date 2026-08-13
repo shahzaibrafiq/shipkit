@@ -165,6 +165,25 @@ else
   [ -z "$STACKFOUND" ] && kv "manifest" "none recognized ($SRCCOUNT source files present)"
 fi
 
+# Python dependency groups, same idea as the Node block below. Without this a
+# Python project's tooling is invisible: sentry-sdk sitting in requirements.txt
+# gets reported as "no error tracker" because the source-grep never sees it.
+if [ -f requirements.txt ] || [ -f pyproject.toml ]; then
+  PYDEPS=$(cat requirements.txt pyproject.toml 2>/dev/null | tr 'A-Z' 'a-z')
+  pygroup() {
+    local label="$1"; shift
+    local hits=""
+    for n in "$@"; do
+      printf '%s' "$PYDEPS" | grep -q "$n" 2>/dev/null && hits="$hits $n"
+    done
+    kv "$label" "${hits:- NONE FOUND}"
+  }
+  pygroup "test:" pytest nose tox hypothesis
+  pygroup "lint/format:" ruff flake8 black pylint mypy
+  pygroup "migrations:" alembic "django" yoyo
+  pygroup "monitoring:" sentry-sdk rollbar ddtrace elastic-apm
+fi
+
 if [ -f package.json ] && have python3; then
   kv "declared scripts" "$(python3 -c 'import json;print(", ".join(json.load(open("package.json")).get("scripts",{}).keys()) or "none")' 2>/dev/null)"
   python3 - <<'PY' 2>/dev/null
@@ -186,14 +205,21 @@ fi
 
 # ------------------------------------------------------- migrations ------
 h "MIGRATIONS"
-FOUND=""
-for d in migrations db/migrate prisma/migrations drizzle supabase/migrations alembic; do
-  if [ -d "$d" ]; then
-    kv "directory" "$d ($(find "$d" -type f 2>/dev/null | wc -l | tr -d ' ') files)"
-    FOUND=1
-  fi
-done
-[ -z "$FOUND" ] && kv "migration dir" "NONE FOUND - schema may be applied by hand"
+# Search by NAME at depth, not by a fixed list of top-level paths. Django puts
+# migrations at <app>/migrations/, which a top-level-only check misses entirely
+# and then wrongly reports as "applied by hand" - sending a Django user off to
+# install a tool they already have.
+MIGDIRS=$(find . \( "${PRUNE[@]}" \) -prune -o -maxdepth 4 -type d \
+  \( -name migrations -o -name migrate -o -name alembic -o -name drizzle \) \
+  -print 2>/dev/null | sort)
+if [ -n "$MIGDIRS" ]; then
+  echo "$MIGDIRS" | while read -r d; do
+    NFILES=$(find "$d" -type f ! -name '__init__.py' ! -name '.keep' 2>/dev/null | wc -l | tr -d ' ')
+    kv "directory" "${d#./} ($NFILES migration files)"
+  done
+else
+  kv "migration dir" "NONE FOUND - schema may be applied by hand"
+fi
 
 # ----------------------------------------------------------- tests -------
 h "TESTS"

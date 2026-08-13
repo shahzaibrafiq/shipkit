@@ -7,6 +7,21 @@ Versioning is loose semver:
 - **minor** (1.x.0) - new phase content, new stack file, new script
 - **major** (x.0.0) - the workflow itself changes shape
 
+## 1.2.1
+
+Two false negatives found by running the audit against a Django + Fly.io
+fixture, a stack with no file yet.
+
+- **Django migrations were reported as missing.** The migration check only
+  looked at a fixed list of top-level paths, but Django puts them at
+  `<app>/migrations/`. Every Django user would have been told their schema was
+  applied by hand and sent off to install a tool they already had. Now searches
+  by directory name at depth.
+- **Python tooling was invisible.** Dependency groups were parsed for Node only,
+  so `sentry-sdk` sitting in `requirements.txt` was reported as "no error
+  tracker". Python projects now get the same test/lint/migrations/monitoring
+  breakdown.
+
 ## 1.2.0
 
 Closed the improvement loop. shipkit still does not learn by itself, and never
