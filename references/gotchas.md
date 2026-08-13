@@ -62,6 +62,43 @@ If anything is read from disk at runtime, confirm it is in the deployment
 bundle. Most frameworks have an explicit "always include these files" option
 and a build manifest you can inspect to verify.
 
+### An embedded database must be marked external or the bundler breaks it
+
+Embedded databases (PGlite, better-sqlite3, and friends) ship a native or wasm
+binary and load it from disk at runtime. A JavaScript bundler that traces
+imports will happily bundle the JS wrapper and leave the binary behind, or
+rewrite the path resolution underneath it.
+
+The symptom names neither the database nor the binary:
+
+```
+TypeError: The "path" argument must be of type string or an instance of
+Buffer or URL. Received an instance of URL
+```
+
+That fires on an ordinary `SELECT`, so it reads like a query bug or a driver
+version mismatch. It is neither. Every query fails, in production only, while
+local development works fine because dev servers usually do not bundle server
+code the same way.
+
+In Next.js the fix is one line:
+
+```js
+// next.config.mjs
+export default { serverExternalPackages: ["@electric-sql/pglite"] };
+```
+
+Other bundlers have an equivalent externals list. The rule generalizes: **if a
+dependency reads a file at runtime, tell the bundler to leave it alone.** This
+is the same root cause as the migration-files gotcha above, seen from the other
+side: one drops the data files, the other mangles the loader.
+
+This matters for environment isolation specifically. Falling back to an
+embedded database when no connection string is set is the cleanest way to keep
+preview deployments off production data, but only if that fallback actually
+runs. Verify it end to end before unscoping the variable, or every preview 500s
+with an error that points at your query.
+
 ### A formatter will reformat things it should not touch
 
 Running a code formatter across a repo for the first time will also hit
