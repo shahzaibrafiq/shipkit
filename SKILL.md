@@ -176,6 +176,29 @@ When you finish a phase, tell them three things: what changed, how you verified
 it, and what is still open. Never report a phase as done because the code was
 written. It is done when you watched the check pass.
 
+## Before you sign off: did you learn something?
+
+shipkit does not learn on its own. It is static files in a git repo, it collects
+nothing, and it improves only when a human merges a change. Which means the
+knowledge you just built up on someone's real infrastructure either gets written
+down in the next four minutes or is gone.
+
+So, at the end of a run, check whether any of these is true:
+
+- You worked on a stack with no file in `references/stacks/`
+- You hit a landmine that is not in `references/gotchas.md`
+- Something in shipkit was wrong, stale, or did not work on this platform
+
+If yes, read `references/contributing-back.md` and follow it. In short: draft the
+actual content, scrub anything identifying (their infrastructure is private, this
+repo is public, and that mistake is permanent), run
+`scripts/scrub-check.sh` over the draft, show it to them, and offer to open a
+pull request. Only if they say yes.
+
+If none of those is true, say nothing. Most runs should end without an offer,
+and a nagging final paragraph is exactly what stops people reading the findings
+above it.
+
 ## Definition of done
 
 Before you tell them the setup is complete, confirm each of these is true and
