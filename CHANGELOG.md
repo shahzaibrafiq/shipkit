@@ -7,6 +7,23 @@ Versioning is loose semver:
 - **minor** (1.x.0) - new phase content, new stack file, new script
 - **major** (x.0.0) - the workflow itself changes shape
 
+## 1.3.1
+
+Static sites were misread as empty planning repos. Found by running the audit
+against a live static site on a custom domain.
+
+- The source-file counter only counted programming languages, never HTML or
+  CSS, so a deployed 10-page site with a CNAME was reported as "NO APPLICATION
+  CODE, planning/design repo" and told to come back once it was deployed. It
+  was already deployed and serving traffic.
+- Static sites are now their own category, which is the honest answer: no
+  backend means migrations and environment isolation genuinely do not apply,
+  while CI, uptime monitoring, branch protection and dependency scanning still
+  do. Saying "not applicable" is different from saying "missing".
+- Documentation and design directories (`docs/`, `design/`, `mockups/`,
+  `examples/`) are excluded from the count, so HTML mockups in a design-phase
+  repo are not mistaken for an application.
+
 ## 1.3.0
 
 First contribution produced by the contribute-back flow itself, plus three
