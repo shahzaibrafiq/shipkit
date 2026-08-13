@@ -127,7 +127,8 @@ fi
 
 # ----------------------------------------------------------- stack -------
 h "STACK"
-detect() { [ -e "$1" ] && kv "$2" "$1"; }
+STACKFOUND=""
+detect() { [ -e "$1" ] && { kv "$2" "$1"; STACKFOUND=1; }; }
 detect package.json "node"
 detect requirements.txt "python"
 detect pyproject.toml "python"
@@ -143,8 +144,26 @@ detect netlify.toml "netlify"
 detect fly.toml "fly.io"
 detect render.yaml "render"
 detect railway.json "railway"
-[ -d .vercel ] && kv "vercel" ".vercel/ (linked project)"
-[ -d supabase ] && kv "supabase" "supabase/"
+[ -d .vercel ] && { kv "vercel" ".vercel/ (linked project)"; STACKFOUND=1; }
+[ -d supabase ] && { kv "supabase" "supabase/"; STACKFOUND=1; }
+
+# Pre-launch detection. A repo with no manifest and almost no source is a
+# planning/design repo, not a neglected app. Without this, every section below
+# reports NONE and reads like six urgent problems, when the honest finding is
+# "there is nothing deployed yet". Getting this wrong makes the tool feel like
+# it is scolding someone who has done nothing wrong.
+SRCCOUNT=$(find . \( "${PRUNE[@]}" \) -prune -o -type f \
+  \( -name '*.ts' -o -name '*.tsx' -o -name '*.js' -o -name '*.jsx' -o -name '*.py' \
+     -o -name '*.rb' -o -name '*.go' -o -name '*.rs' -o -name '*.php' -o -name '*.java' \) \
+  -print 2>/dev/null | wc -l | tr -d ' ')
+if [ -z "$STACKFOUND" ] && [ "$SRCCOUNT" -lt 3 ] 2>/dev/null; then
+  PRELAUNCH=1
+  kv "detected" "NO APPLICATION CODE ($SRCCOUNT source files, no manifest)"
+  kv "reading" "planning/design repo, not a deployed app"
+else
+  PRELAUNCH=""
+  [ -z "$STACKFOUND" ] && kv "manifest" "none recognized ($SRCCOUNT source files present)"
+fi
 
 if [ -f package.json ] && have python3; then
   kv "declared scripts" "$(python3 -c 'import json;print(", ".join(json.load(open("package.json")).get("scripts",{}).keys()) or "none")' 2>/dev/null)"
@@ -214,7 +233,23 @@ for f in README.md CONTRIBUTING.md CLAUDE.md AGENTS.md docs; do
 done
 [ -z "$DOCFOUND" ] && kv "docs" "NONE - no README, no agent instructions"
 
+h "SUMMARY"
+if [ -n "$PRELAUNCH" ]; then
+  echo "  This looks like a planning or design repo, not a deployed application."
+  echo "  The NONE results above for CI, tests, migrations, and monitoring are"
+  echo "  EXPECTED at this stage and are not problems to fix. There is nothing"
+  echo "  running for them to protect yet."
+  echo ""
+  echo "  Worth doing now (cheap, and awkward to retrofit):"
+  [ ! -f .gitignore ] && echo "    - add a .gitignore before any code or secrets exist"
+  git rev-parse --git-dir >/dev/null 2>&1 && \
+    [ -z "$(git remote 2>/dev/null)" ] && echo "    - push to a remote so the work is backed up"
+  echo "    - come back and run a full audit once the app is deployed"
+else
+  echo "  Investigate anything marked NONE / MISSING / UNKNOWN / !! above."
+  echo "  Anything marked !! is urgent: a secret may be exposed."
+  echo "  Verify hosting-provider settings by hand; this script cannot see them."
+fi
+
 h "END"
 echo "Read-only audit complete. Nothing was modified."
-echo "Next: investigate anything marked NONE / MISSING / UNKNOWN / !!,"
-echo "and verify hosting-provider settings by hand (this script cannot see them)."

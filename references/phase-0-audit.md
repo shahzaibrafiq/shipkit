@@ -23,6 +23,23 @@ investigate anything it flags as UNKNOWN or MISSING.
 
 The script cannot judge severity or read a hosting dashboard. That is your job.
 
+## If there is no app yet, say so and stop
+
+If the repo is a planning, design, or spec repo with no application code, the
+audit script flags it and so should you. Every phase below will report
+"missing" because nothing has been built, and presenting that as a list of
+problems is both wrong and discouraging to someone who has done nothing wrong.
+
+Say plainly that CI, tests, migrations, and monitoring are not applicable yet,
+because there is nothing running for them to protect. Then offer only the two
+or three things that are genuinely cheap now and annoying to retrofit later:
+
+- A `.gitignore`, before any code or secrets exist to catch
+- A remote, so the work is backed up somewhere other than one laptop
+- A note to run the full audit once it is actually deployed
+
+That is the whole engagement. Do not manufacture work.
+
 ## What to establish
 
 ### Deployment reality
